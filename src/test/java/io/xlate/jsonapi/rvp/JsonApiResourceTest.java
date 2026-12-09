@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.io.StringReader;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,11 +31,14 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.MultivaluedHashMap;
+import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Request;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.UriBuilder;
+import jakarta.ws.rs.core.UriInfo;
 
-import org.jboss.resteasy.specimpl.ResteasyUriInfo;
 import org.json.JSONException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +70,47 @@ class JsonApiResourceTest {
     Iterator<JsonApiHandler<?>> handlerIterator() {
         List<JsonApiHandler<?>> handlers = Arrays.asList(defaultHandler);
         return handlers.iterator();
+    }
+
+    private UriInfo mockUriInfo(final String absoluteUri, final String contextPath) {
+        var uri = UriBuilder.fromUri(absoluteUri).path(contextPath).build();
+        UriInfo mock = Mockito.mock(UriInfo.class);
+
+        Mockito.when(mock.getQueryParameters()).thenAnswer(args -> {
+            MultivaluedMap<String, String> params = new MultivaluedHashMap<>();
+
+            String query = uri.getRawQuery();
+
+            if (query == null) {
+                return params;
+            }
+
+            for (String pair : query.split("&")) {
+                int index = pair.indexOf('=');
+
+                String name = index < 0 ? pair : pair.substring(0, index);
+                String value = index < 0 ? "" : pair.substring(index + 1);
+
+                params.add(
+                    URLDecoder.decode(name, StandardCharsets.UTF_8),
+                    URLDecoder.decode(value, StandardCharsets.UTF_8)
+                );
+            }
+
+            return params;
+        });
+
+        Mockito.when(mock.getRequestUri()).thenReturn(uri);
+
+        var absolutePath = UriBuilder.fromUri(uri).replaceQuery(null).build();
+        Mockito.when(mock.getAbsolutePath()).thenReturn(absolutePath);
+        Mockito.when(mock.getAbsolutePathBuilder()).thenAnswer(args -> UriBuilder.fromUri(absolutePath));
+
+        var baseUri = UriBuilder.fromUri(absolutePath).replacePath(contextPath).build();
+        Mockito.when(mock.getBaseUri()).thenReturn(baseUri);
+        Mockito.when(mock.getBaseUriBuilder()).thenAnswer(args -> UriBuilder.fromUri(baseUri));
+
+        return mock;
     }
 
     @SuppressWarnings("unchecked")
@@ -156,7 +202,7 @@ class JsonApiResourceTest {
         executeDml(jsonDml);
 
         Mockito.when(target.request.getMethod()).thenReturn(requestMethod);
-        target.uriInfo = new ResteasyUriInfo(requestUri, "/");
+        target.uriInfo = mockUriInfo(requestUri, "/");
         Response response;
 
         var tx = em.getTransaction();
@@ -331,7 +377,7 @@ class JsonApiResourceTest {
             "http://localhost:8080/test/client.js",
             "http://127.0.0.1/test/client.js" })
     void testGetClient(String requestUri) {
-        target.uriInfo = new ResteasyUriInfo(requestUri, "/");
+        target.uriInfo = mockUriInfo(requestUri, "/");
         Response response = target.getClient();
         String clientScript = (String) response.getEntity();
         String firstLine = clientScript.lines().findFirst().orElse("");
